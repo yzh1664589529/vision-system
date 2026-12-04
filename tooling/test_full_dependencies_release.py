@@ -66,6 +66,24 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual((self.base / names[1]).read_bytes(), b"old")
         self.assertFalse((target / names[2]).exists())
 
+    def test_verified_base_crt_replaces_only_the_four_host_runtime_files(self):
+        names = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
+        toc = []
+        for name in names:
+            base_file = self.file(self.base, f"_internal/{name}", b"verified-" + name.encode())
+            host_file = self.file(self.fresh, name, b"host-" + name.encode())
+            toc.append([name, str(host_file), "BINARY"])
+        python = self.file(self.fresh, "python312.dll", b"host-python")
+        toc.append(["python312.dll", str(python), "BINARY"])
+
+        resolved = builder.prefer_base_runtime(toc, self.base)
+
+        self.assertEqual([Path(entry[1]) for entry in resolved[:4]],
+                         [self.base / "_internal" / name for name in names])
+        self.assertEqual(resolved[4][1], str(python))
+        with self.assertRaisesRegex(ValueError, "runtime"):
+            builder.prefer_base_runtime(toc[:3], self.base)
+
     def test_mutable_recipes_are_never_hardlinked(self):
         name = "runtime/prog/demo/Prog.xml"
         path = self.file(self.base, name)
@@ -249,6 +267,20 @@ class BuilderTests(unittest.TestCase):
             self.assertIn(required, spec)
         self.assertNotIn("COLLECT(", spec)
         self.assertIn("upx=False", spec)
+
+    def test_ocr_submodules_are_discovered_from_files_without_importing_the_package(self):
+        package = self.root / "rapidocr_onnxruntime"
+        self.file(self.root, "rapidocr_onnxruntime/__init__.py", b"")
+        self.file(self.root, "rapidocr_onnxruntime/main.py", b"")
+        self.file(self.root, "rapidocr_onnxruntime/utils/__init__.py", b"")
+        self.file(self.root, "rapidocr_onnxruntime/utils/infer_engine.py", b"")
+        with patch.object(builder, "DEPS", self.root):
+            self.assertEqual(builder.filesystem_submodules("rapidocr_onnxruntime"), [
+                "rapidocr_onnxruntime", "rapidocr_onnxruntime.main",
+                "rapidocr_onnxruntime.utils", "rapidocr_onnxruntime.utils.infer_engine"])
+        spec = builder.render_spec(self.root, ["app"])
+        self.assertIn("hidden += ['rapidocr_onnxruntime'", spec)
+        self.assertNotIn('collect_submodules("rapidocr_onnxruntime")', spec)
 
     def test_release_audit_rejects_missing_ocr_or_native_resources(self):
         with self.assertRaisesRegex(ValueError, "Missing"):

@@ -43,6 +43,9 @@ DEPENDENCIES = {
 }
 SUPPORT_METADATA = ("numpy", "opencv-python", "Pillow", "PyYAML",
                     "PySide6-Essentials", "shiboken6")
+BASE_RUNTIME_FILES = frozenset({
+    "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+})
 SAM_FILES = ("edge_sam_3x_encoder.onnx", "edge_sam_3x_decoder.onnx",
              "mobile_sam_preprocess.onnx", "mobile_sam.onnx")
 OCR_FILES = ("ch_PP-OCRv4_det_infer.onnx", "ch_PP-OCRv4_rec_infer.onnx",
@@ -155,6 +158,23 @@ def verify_base(base, archive=None):
     return manifest
 
 
+def prefer_base_runtime(toc, base):
+    resolved = [list(entry) for entry in toc]
+    found = set()
+    for entry in resolved:
+        key = str(entry[0]).replace("\\", "/").casefold()
+        if key not in BASE_RUNTIME_FILES:
+            continue
+        source = no_reparse(base / "_internal" / key)
+        if not source.is_file():
+            raise ValueError(f"Verified base runtime file is missing: {key}")
+        entry[1] = str(source)
+        found.add(key)
+    if found != BASE_RUNTIME_FILES:
+        raise ValueError(f"Verified base runtime files are incomplete: {sorted(BASE_RUNTIME_FILES - found)}")
+    return resolved
+
+
 def dependency_inventory(toc):
     inventory, folded = {}, {}
     for name, source, kind in toc:
@@ -257,11 +277,21 @@ def installed_versions():
     return versions
 
 
+def filesystem_submodules(package):
+    root = no_reparse(DEPS / package)
+    modules = []
+    for path in root.rglob("*.py"):
+        relative = path.relative_to(root)
+        parts = relative.parent.parts if relative.name == "__init__.py" else relative.with_suffix("").parts
+        modules.append(".".join((package, *parts)))
+    return sorted(modules)
+
+
 def render_spec(stage, modules):
     # Import hooks only when the parent explicitly authorizes an actual build.
     return f'''from pathlib import Path
 import json
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 datas = {[(str(SOURCE / "assets"), "assets"),
           (str(stage / "release-profile.json"), ".")]!r}
 binaries = []
@@ -281,7 +311,7 @@ hidden = {modules!r} + [
     "shapely.geometry", "shapely._geos", "serial", "serial.serialwin32",
     "serial.urlhandler.protocol_loop", "pymodbus.client", "pymodbus.framer",
     "google.protobuf", "flatbuffers", "coloredlogs", "humanfriendly"]
-hidden += collect_submodules("rapidocr_onnxruntime")
+hidden += {filesystem_submodules("rapidocr_onnxruntime")!r}
 a = Analysis([{str(TOOLS / "release_launcher.py")!r}],
     pathex={[str(SOURCE), str(DEPS), str(TOOLS)]!r},
     binaries=binaries, datas=datas, hiddenimports=hidden,
@@ -516,7 +546,8 @@ def main(argv=None):
     if snapshot != source_snapshot():
         raise ValueError("Application source/assets changed during build")
     executable = verify_compiled(stage, modules)
-    inventory = dependency_inventory(json.loads((stage / "dependencies.json").read_text(encoding="utf-8")))
+    dependencies = json.loads((stage / "dependencies.json").read_text(encoding="utf-8"))
+    inventory = dependency_inventory(prefer_base_runtime(dependencies, base))
     audit_dependencies(inventory)
     inventory.update(runtime_files)
     inventory["AIVisionReplica.exe"] = executable
