@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<boardInfo initcommand="" camerainspecttype="0" enablecamerainspecttype="0">
+    <badmarkList/>
+    <markPointList/>
+    <barcodeList/>
+    <componentList amount="1">
+        <component appData="{ca8e0367-5c9b-43f8-b322-6954b5fd76ea},0,0,0,1,1,1,,,,0.00,2,0">
+            <window appData="{318fe43c-dc78-4fe6-b980-0614e12692c9},1,1,1,0,46,42,3305.18,2361.97,3282,2340,3328,2383,AVERAGE,PRIMAL,50.00,10.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,255.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,Missing,,,,0,0,0,0,,,,,0,0,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00"/>
+            <window appData="{35cffc4c-c44d-43ad-a0c1-c7b82fcb378b},1,1,1,0,48,34,3242.67,2550.91,3218,2533,3267,2568,AVERAGE,PRIMAL,255.00,10.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,255.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,Missing,,,,0,0,0,0,,,,,0,0,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00"/>
+        </component>
+    </componentList>
+</boardInfo>

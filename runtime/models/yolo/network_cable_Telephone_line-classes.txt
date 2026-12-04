@@ -1,0 +1,2 @@
+network_cable
+Telephone_line

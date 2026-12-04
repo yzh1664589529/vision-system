@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+tooling/python-deps/
+测试与验证/
+交付物/
+检测记录/
+access-control.json
+camera-settings.json
+barcode-settings.json
+communications-settings.json
+program-settings.json
+runtime/prog/*/editor-images/
+runtime/prog/*/检测记录/
