@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "avision_replica"))
 
 from PySide6.QtCore import QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from qt_edit_history import EditorHistory
 
 
@@ -301,6 +301,48 @@ class EditorRoiQtIntegrationTests(unittest.TestCase):
         saved = load_program(self.window.current_program.path)
         self.assertEqual(saved.windows[0].match_operator.upper(), "COLORANALYSISHSV")
         self.assertEqual(saved.windows[0].extensions["limits"]["area"], [0.0, 1000.0])
+
+    def test_hsv_good_part_button_reads_and_saves_suggested_parameters(self):
+        import cv2
+        import numpy as np
+        from engine import load_program
+
+        image_path = Path(self.temporary.name) / "blue-good-part.png"
+        image = np.zeros((100, 120, 3), dtype=np.uint8)
+        image[:, :] = (255, 0, 0)
+        self.assertTrue(cv2.imwrite(str(image_path), image))
+        self.assertTrue(self.window.load_image(image_path))
+        form = self.window.property_editor
+        form._match.setCurrentIndex(form._match.findData("ColorAnalysisHSV"))
+        form._preprocess.setCurrentIndex(form._preprocess.findData("R"))
+        self.assertTrue(form.set_rect((10, 10, 30, 20)))
+        self.application.processEvents()
+
+        button = form.findChild(QPushButton, "read_hsv_parameters")
+        self.assertIsNotNone(button)
+        self.assertTrue(button.isEnabled())
+        button.click()
+        self.application.processEvents()
+
+        expected = {
+            "h_lower": "115", "h_upper": "125",
+            "s_lower": "235", "s_upper": "255",
+            "v_lower": "235", "v_upper": "255",
+        }
+        for name, value in expected.items():
+            self.assertEqual(form._extension_fields[name].text(), value)
+        self.assertEqual(form._preprocess.currentData(), "PRIMAL")
+        self.assertEqual(form._limit_fields["area"][0].text(), "160")
+        self.assertEqual(form._limit_fields["area"][1].text(), "200")
+        self.assertIn("初始建议", form._reference_status.text())
+        self.assertTrue(self.window.editor_reference_action.isEnabled())
+
+        self.assertTrue(self.window.save_editor())
+        saved = load_program(self.window.current_program.path)
+        self.assertEqual(saved.windows[0].preprocess_operator, "PRIMAL")
+        self.assertEqual(saved.windows[0].extensions["parameters"], {
+            name: int(value) for name, value in expected.items()})
+        self.assertEqual(saved.windows[0].extensions["limits"]["area"], [160.0, 200.0])
 
     def test_save_and_test_shows_detailed_results_in_the_editor(self):
         import cv2

@@ -1145,6 +1145,19 @@ class WindowEditorDialog(QDialog):
             self._reference_status.setWordWrap(True)
             self._reference_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             form.addRow(self._reference_status)
+        if operator == "COLORANALYSISHSV":
+            button = QPushButton("从良品读取参数")
+            button.setObjectName("read_hsv_parameters")
+            button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton))
+            button.setEnabled(self._writable)
+            button.setToolTip("按当前检测框的原始彩色图读取 HSV 5%～95% 分位数，并生成带余量的初始范围；只更新草稿，保存后生效。")
+            button.clicked.connect(self.read_hsv_parameters)
+            form.addRow(button)
+            self._reference_status = QLabel()
+            self._reference_status.setObjectName("hsv_sampling_status")
+            self._reference_status.setWordWrap(True)
+            self._reference_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            form.addRow(self._reference_status)
         guide = color_algorithm_help(operator)
         if guide and operator not in {"COLOR_DIFF", "COLOR_DIFFERENCE"}:
             note = QLabel(guide)
@@ -1255,73 +1268,77 @@ class WindowEditorDialog(QDialog):
             self._reference_swatch.setStyleSheet("border: 1px solid #888;")
             self._reference_swatch.setToolTip("参考色尚未完整配置")
 
-    def _require_color_sampling(self):
+    def _require_color_sampling(self, operators=("COLOR_DIFF", "COLOR_DIFFERENCE")):
         if self.access is None:
             raise ValueError("请先切换到管理员。")
         self.access.require_admin(self._generation)
         if not self._writable or not self._editor.is_working_copy:
             raise ValueError("原工程只读，请先另存为工作副本。")
         if not self._can_sample_color():
-            raise ValueError("检测或取图切换中，请在直播稳定或停止后读取参考色。")
-        if self._selected_operator().upper() not in {"COLOR_DIFF", "COLOR_DIFFERENCE"}:
-            raise ValueError("当前测试项不是标准色差算法。")
+            raise ValueError("检测或取图切换中，请在直播稳定或停止后读取颜色参数。")
+        if self._selected_operator().upper() not in operators:
+            raise ValueError("当前测试项不支持从良品读取颜色参数。")
         self._editor._check_write_target()
+
+    def _color_sampling_spec(self):
+        from recipe_geometry import native_geometry, position_slots
+        input_slot, output_slot = position_slots(self._spec)
+        if input_slot or output_slot:
+            raise ValueError("当前测试项依赖位置槽定位，无法按未校正画面读取颜色参数；请改用普通区域，或由定位后的实际产品验证。")
+        group = next((component for component in self._editor.program.components
+                      if self._ordinal in component.window_indices), None)
+        if group is not None and any(
+                not component.skipped and component.kind in {"1", "2"}
+                and (component.camera, component.inspection, component.subboard)
+                == (group.camera, group.inspection, group.subboard)
+                for component in self._editor.program.components):
+            raise ValueError("当前相机/检测序号使用 Mark 或 Badmark 校正，无法静态吸取校正后区域；请先验证产品定位。")
+        source = self._template_source_image()
+        if source is None:
+            raise ValueError(f"相机{self._spec.camera}没有可用原图，请启动对应相机直播或打开良品图片。")
+        spec = copy.deepcopy(self._spec)
+        rectangle = tuple(float(field.text()) for field in self._roi_fields)
+        height, width = source.shape[:2]
+        TemplateCaptureDialog.validate_rectangle(
+            rectangle, (0, 0, width, height), "", require_smaller=False)
+        spec.rect = tuple(int(v) for v in rectangle)
+        spec.extensions["roi_angle"] = self._angle_value()
+        geometry = self._geometry_config()
+        if geometry is None:
+            geometry = native_geometry(spec)
+        spec.extensions.pop("geometry", None)
+        if geometry is not None and rectangle != self._draft_rect:
+            if geometry.get("native") is True and geometry.get("kind") in {
+                    "rectangle", "ellipse", "circle"}:
+                geometry = copy.deepcopy(geometry)
+                geometry.pop("native", None)
+                geometry["points"] = [list(rectangle[:2]), list(rectangle[2:])]
+            elif geometry.get("kind") == "polygon":
+                old = self._draft_rect
+                if old[2] <= old[0] or old[3] <= old[1]:
+                    raise ValueError("原多边形区域无效，无法按新检测框缩放。")
+                geometry = copy.deepcopy(geometry)
+                geometry.pop("native", None)
+                geometry["points"] = [
+                    [round(rectangle[0] + (point[0] - old[0]) * (rectangle[2] - rectangle[0]) / (old[2] - old[0])),
+                     round(rectangle[1] + (point[1] - old[1]) * (rectangle[3] - rectangle[1]) / (old[3] - old[1]))]
+                    for point in geometry["points"]]
+        if geometry is not None:
+            validation_geometry = {
+                key: value for key, value in geometry.items() if key != "native"
+            }
+            if validation_geometry.get("kind") in {"rectangle", "ellipse", "circle"} \
+                    and "points" not in validation_geometry:
+                validation_geometry["points"] = [
+                    list(rectangle[:2]), list(rectangle[2:])]
+            validate_geometry(validation_geometry, image_size=(width, height))
+            spec.extensions["geometry"] = geometry
+        return source, spec
 
     def read_reference_color(self):
         try:
             self._require_color_sampling()
-            from recipe_geometry import native_geometry, position_slots
-            input_slot, output_slot = position_slots(self._spec)
-            if input_slot or output_slot:
-                raise ValueError("当前测试项依赖位置槽定位，无法按未校正画面读取参考色；请改用普通区域，或由定位后的实际产品验证。")
-            group = next((component for component in self._editor.program.components
-                          if self._ordinal in component.window_indices), None)
-            if group is not None and any(
-                    not component.skipped and component.kind in {"1", "2"}
-                    and (component.camera, component.inspection, component.subboard)
-                    == (group.camera, group.inspection, group.subboard)
-                    for component in self._editor.program.components):
-                raise ValueError("当前相机/检测序号使用 Mark 或 Badmark 校正，无法静态吸取校正后区域；请先验证产品定位。")
-            source = self._template_source_image()
-            if source is None:
-                raise ValueError(f"相机{self._spec.camera}没有可用原图，请启动对应相机直播或打开良品图片。")
-            spec = copy.deepcopy(self._spec)
-            rectangle = tuple(float(field.text()) for field in self._roi_fields)
-            height, width = source.shape[:2]
-            TemplateCaptureDialog.validate_rectangle(
-                rectangle, (0, 0, width, height), "", require_smaller=False)
-            spec.rect = tuple(int(v) for v in rectangle)
-            spec.extensions["roi_angle"] = self._angle_value()
-            geometry = self._geometry_config()
-            if geometry is None:
-                geometry = native_geometry(spec)
-            spec.extensions.pop("geometry", None)
-            if geometry is not None and rectangle != self._draft_rect:
-                if geometry.get("native") is True and geometry.get("kind") in {
-                        "rectangle", "ellipse", "circle"}:
-                    geometry = copy.deepcopy(geometry)
-                    geometry.pop("native", None)
-                    geometry["points"] = [list(rectangle[:2]), list(rectangle[2:])]
-                elif geometry.get("kind") == "polygon":
-                    old = self._draft_rect
-                    if old[2] <= old[0] or old[3] <= old[1]:
-                        raise ValueError("原多边形区域无效，无法按新检测框缩放。")
-                    geometry = copy.deepcopy(geometry)
-                    geometry.pop("native", None)
-                    geometry["points"] = [
-                        [round(rectangle[0] + (point[0] - old[0]) * (rectangle[2] - rectangle[0]) / (old[2] - old[0])),
-                         round(rectangle[1] + (point[1] - old[1]) * (rectangle[3] - rectangle[1]) / (old[3] - old[1]))]
-                        for point in geometry["points"]]
-            if geometry is not None:
-                validation_geometry = {
-                    key: value for key, value in geometry.items() if key != "native"
-                }
-                if validation_geometry.get("kind") in {"rectangle", "ellipse", "circle"} \
-                        and "points" not in validation_geometry:
-                    validation_geometry["points"] = [
-                        list(rectangle[:2]), list(rectangle[2:])]
-                validate_geometry(validation_geometry, image_size=(width, height))
-                spec.extensions["geometry"] = geometry
+            source, spec = self._color_sampling_spec()
             from color_reference import sample_reference_color
             sample = sample_reference_color(source, spec, self._editor.path.parent)
             self._require_color_sampling()
@@ -1334,6 +1351,33 @@ class WindowEditorDialog(QDialog):
             self._reference_status.setToolTip(
                 "这是读取时的样品测量值，不是合格上限。合格范围未更改。"
                 "框内含多种颜色、阴影、文字或反光时，良品自身色差也可能较大。")
+            self._error.clear()
+            return True
+        except (OSError, ValueError, ET.ParseError) as exc:
+            self._report_error(exc)
+            return False
+
+    def read_hsv_parameters(self):
+        try:
+            self._require_color_sampling(("COLORANALYSISHSV",))
+            source, spec = self._color_sampling_spec()
+            from color_reference import sample_hsv_parameters
+            sample = sample_hsv_parameters(source, spec, self._editor.path.parent)
+            self._require_color_sampling(("COLORANALYSISHSV",))
+            with self._history.transaction():
+                self._preprocess.setCurrentIndex(self._preprocess.findData("PRIMAL"))
+                for name, value in sample["parameters"].items():
+                    self._extension_fields[name].setText(str(value))
+                for field, value in zip(self._limit_fields["area"], sample["area_limits"]):
+                    field.setText(str(value))
+            self._reference_status.setText(
+                f"相机{spec.camera} / 项{self._ordinal}，读取 {sample['pixels']} 像素；"
+                f"命中 {sample['area']} 像素（{sample['area_percent']:.2f}%）。\n"
+                f"面积合格范围已填为 {sample['area_limits'][0]}～{sample['area_limits'][1]}，"
+                "这是单张良品的初始建议，请用多个良品和不良品试测修正。")
+            self._reference_status.setToolTip(
+                "HSV 使用 5%～95% 分位数，H 余量 5、S/V 余量 20。"
+                "读取使用原始彩色图，预处理已切回 PRIMAL。框内混入背景、文字或反光时须人工检查范围。")
             self._error.clear()
             return True
         except (OSError, ValueError, ET.ParseError) as exc:

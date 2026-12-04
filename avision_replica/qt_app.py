@@ -855,9 +855,17 @@ class MainWindow(QMainWindow):
             self._edit and ((self._can_freeze_template() and template_source is not None)
                             or (idle and administrator and writable and can_acquire_template)))
         self.editor_capture_action.setText("定格选模板" if self._live else "截取模板")
+        reference_operator = (self.property_editor._selected_operator().upper()
+                              if self.property_editor is not None else "")
+        self.editor_reference_action.setText(
+            "读取良品参数" if reference_operator == "COLORANALYSISHSV" else "读取参考色")
+        self.editor_reference_action.setToolTip(
+            "读取良品当前检测框的 HSV 范围和初始面积范围；支持直播，只更新草稿"
+            if reference_operator == "COLORANALYSISHSV" else
+            "读取良品当前检测框的参考色；支持直播，只更新草稿")
         self.editor_reference_action.setEnabled(bool(
             self._edit and administrator and writable and template_source is not None
-            and self.property_editor._selected_operator().upper() in {"COLOR_DIFF", "COLOR_DIFFERENCE"}
+            and reference_operator in {"COLOR_DIFF", "COLOR_DIFFERENCE", "COLORANALYSISHSV"}
             and self.property_editor._can_sample_color()))
 
     def toggle_access(self):
@@ -2862,7 +2870,9 @@ class MainWindow(QMainWindow):
         if not self._edit or not self.property_editor or not self._require_admin():
             return False
         form = self.property_editor
-        result = form.read_reference_color()
+        result = (form.read_hsv_parameters()
+                  if form._selected_operator().upper() == "COLORANALYSISHSV"
+                  else form.read_reference_color())
         if result:
             form.tabs.setCurrentIndex(4)
         self.statusBar().showMessage(

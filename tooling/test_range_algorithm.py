@@ -64,6 +64,27 @@ class RangeAlgorithmTests(unittest.TestCase):
         self.assertEqual(result["result"], "OK")
         self.assertEqual(ALGORITHMS["COLORANALYSISHSV"], "HSV 颜色范围检测")
 
+    def test_good_part_sampling_suggests_robust_hsv_and_area_ranges(self):
+        from types import SimpleNamespace
+        from color_reference import sample_hsv_parameters
+
+        image = np.tile(np.array([[[255, 0, 0]]], dtype=np.uint8), (10, 10, 1))
+        image[9, 6:] = 255
+        spec = SimpleNamespace(
+            rect=(0, 0, 10, 10), x1=0, y1=0, x2=10, y2=10, extensions={})
+
+        sample = sample_hsv_parameters(image, spec)
+
+        self.assertEqual(sample["parameters"], {
+            "h_lower": 115, "h_upper": 125,
+            "s_lower": 235, "s_upper": 255,
+            "v_lower": 235, "v_upper": 255,
+        })
+        self.assertEqual(sample["pixels"], 100)
+        self.assertEqual(sample["area"], 96)
+        self.assertEqual(sample["area_percent"], 96.0)
+        self.assertEqual(sample["area_limits"], [76, 100])
+
 
 if __name__ == "__main__":
     unittest.main()
